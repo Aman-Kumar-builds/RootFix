@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="RootFix Logo">
+  <rect x="4" y="4" width="120" height="120" rx="24" fill="#0B1F3A" />
+  <!-- Stem + Tick Mark -->
+  <path d="M64 26 L64 62" stroke="#14B8A6" stroke-width="8" stroke-linecap="round" fill="none" />
+  <path d="M44 38 L58 52 L88 24" stroke="#14B8A6" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+  <!-- Plant Root Branches -->
+  <path d="M64 62 C64 76, 46 82, 34 98" stroke="#14B8A6" stroke-width="7" stroke-linecap="round" fill="none" />
+  <path d="M64 62 C64 80, 64 90, 64 104" stroke="#14B8A6" stroke-width="7" stroke-linecap="round" fill="none" />
+  <path d="M64 62 C64 76, 82 82, 94 98" stroke="#14B8A6" stroke-width="7" stroke-linecap="round" fill="none" />
+  <path d="M47 79 C38 82, 32 80, 26 86" stroke="#14B8A6" stroke-width="5" stroke-linecap="round" fill="none" />
+  <path d="M81 79 C90 82, 96 80, 102 86" stroke="#14B8A6" stroke-width="5" stroke-linecap="round" fill="none" />
+</svg>
