@@ -15,8 +15,12 @@ const IMPLEMENTED = [
     desc: 'Passwords are hashed with Argon2. All data endpoints require a valid 60-minute JWT. Admin-only endpoints (Audit Log, User Management) enforce role checks (403 otherwise).',
   },
   {
-    title: 'Login Rate Limiting',
-    desc: 'Repeated failed login attempts (5 failures per username/IP) trigger a temporary lockout to mitigate brute-force attacks.',
+    title: 'Login Rate Limiting & Password Rules',
+    desc: 'Passwords must be at least 8 characters, cannot contain the username, and reject common passwords. Five failed login attempts lock out the username/IP for 10 minutes without revealing whether a username exists.',
+  },
+  {
+    title: 'Self Sign-Up with Admin Approval & Password Management',
+    desc: 'Public sign-ups always default to officer/pending and require admin approval before login (rate-limited to 5/hour/IP). Logged-in users can change their password, and admins manage roles, deactivations, and temporary resets.',
   },
   {
     title: 'Pydantic Validation & Parameterized SQL',

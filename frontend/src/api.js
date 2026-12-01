@@ -73,11 +73,27 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     }),
+  signup: (username, full_name, password) =>
+    request('/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({ username, full_name, password }),
+    }),
+  changePassword: (current_password, new_password) =>
+    request('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, new_password }),
+    }),
   getMe: () => request('/auth/me'),
   logout: () => request('/auth/logout', { method: 'POST' }),
   getUsers: () => request('/api/users'),
   createUser: (payload) =>
     request('/api/users', { method: 'POST', body: JSON.stringify(payload) }),
+  approveUser: (userId) => request(`/api/users/${userId}/approve`, { method: 'POST' }),
+  rejectUser: (userId) => request(`/api/users/${userId}/reject`, { method: 'POST' }),
+  updateUserRole: (userId, role) =>
+    request(`/api/users/${userId}/role`, { method: 'POST', body: JSON.stringify({ role }) }),
+  resetUserPassword: (userId) =>
+    request(`/api/users/${userId}/reset-password`, { method: 'POST' }),
   getOverview: () => request('/api/overview'),
   getPrivacyDemo: () => request('/api/privacy/demo'),
   redactText: (text) => request('/api/privacy/redact', { method: 'POST', body: JSON.stringify({ text }) }),

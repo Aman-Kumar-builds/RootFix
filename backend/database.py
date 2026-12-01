@@ -86,6 +86,9 @@ def init_db() -> None:
                 password_hash TEXT NOT NULL,
                 role TEXT NOT NULL CHECK(role IN ('officer', 'admin')),
                 full_name TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                approved_by TEXT DEFAULT '',
+                approved_at TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             );
 
@@ -164,6 +167,9 @@ def init_db() -> None:
             ("complaints", "source", "TEXT DEFAULT 'seed'"),
             ("recommendations", "rec_type", "TEXT DEFAULT 'General'"),
             ("officer_feedback", "rejection_reason", "TEXT DEFAULT ''"),
+            ("users", "status", "TEXT NOT NULL DEFAULT 'active'"),
+            ("users", "approved_by", "TEXT DEFAULT ''"),
+            ("users", "approved_at", "TEXT DEFAULT ''"),
         ]
         for tbl, col, col_def in migrations:
             cols = [r[1] for r in cur.execute(f"PRAGMA table_info({tbl})").fetchall()]

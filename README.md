@@ -19,11 +19,12 @@ New backend dependencies: `reportlab`, `python-multipart` (bundled Devanagari fo
 2. **Authentication & Role-Based Access Control:** Added SQLite `users` table with Argon2 password hashing, 60-minute JWT sessions (`/auth/login`, `/auth/me`, `/auth/logout`), React Login page with protected routes, session-expiry handling, and two roles (`officer` and `admin`).
 3. **Security Hardening:** Secrets read from `.env` / environment variables, strict CORS (`FRONTEND_ORIGIN`), login rate limiting (5 failed attempts), security response headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), Pydantic validation, parameterized SQL, append-only audit log, and updated Safety page.
 
-## Roles & Demo Accounts
-- **`officer`** (`officer_demo`, `officer_demo2`): View dashboard pages, Accept/Reject recommendations, log interventions (recorded with officer's `user_id` and `username`).
-- **`admin`** (`admin_demo`): All officer capabilities plus access to the **Audit Log** page and user management (`/api/users`).
+## Roles, Sign-Up & Demo Accounts
+- **`officer`** (`officer_demo`, `officer_demo2`, or self-registered users once approved): View dashboard pages, Accept/Reject recommendations, log interventions, upload CSV/voice complaints, and change password.
+- **`admin`** (`admin_demo`): All officer capabilities plus **Audit Log** and **User Management** (approve/reject pending sign-ups, set roles, deactivate users, and reset passwords).
+- **Self Sign-Up:** New users can click **Create account** on the Login page (`POST /auth/signup`). Accounts start as `officer` / `pending` and require admin approval before login.
 
-> **Passwords:** Initial demo passwords are read from `.env` (`DEMO_ADMIN_PASSWORD`, `DEMO_OFFICER_PASSWORD`, `DEMO_OFFICER2_PASSWORD`) or randomly generated and printed once in the backend console on first startup.
+> **Demo Passwords:** Set `DEMO_ADMIN_PASSWORD`, `DEMO_OFFICER_PASSWORD`, and `DEMO_OFFICER2_PASSWORD` in `backend/.env` or your host environment. On every startup, the backend syncs those accounts with fresh Argon2 hashes without logging passwords.
 
 ## Environment Setup (`.env`)
 Copy `.env.example` to `backend/.env` and set your values:

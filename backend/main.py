@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -16,12 +17,16 @@ from pydantic import BaseModel, Field
 from alerts_engine import sync_alerts
 from auth import (
     check_rate_limit,
+    check_signup_rate_limit,
     clear_failed_logins,
     create_access_token,
     get_current_user,
     hash_password,
     record_failed_login,
+    record_signup_attempt,
     require_admin,
+    seed_demo_users,
+    validate_password_strength,
     verify_password,
 )
 from bootstrap import EVAL_CACHE_PATH, bootstrap_if_needed, recompute_all_from_complaints
@@ -75,6 +80,7 @@ async def safe_exception_handler(request: Request, exc: Exception):
 @app.on_event("startup")
 def on_startup():
     bootstrap_if_needed(force=False)
+    seed_demo_users()
 
 
 # --- Pydantic Request Schemas ---
@@ -83,8 +89,23 @@ class LoginRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=128)
 
 
+class SignupRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=30, pattern=r"^[a-zA-Z0-9_]+$")
+    full_name: str = Field(..., min_length=2, max_length=100)
+    password: str = Field(..., min_length=8, max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class RoleUpdateRequest(BaseModel):
+    role: str = Field(..., pattern=r"^(officer|admin)$")
+
+
 class UserCreateRequest(BaseModel):
-    username: str = Field(..., min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_]+$")
+    username: str = Field(..., min_length=3, max_length=30, pattern=r"^[a-zA-Z0-9_]+$")
     password: str = Field(..., min_length=8, max_length=128)
     role: str = Field(..., pattern=r"^(officer|admin)$")
     full_name: str = Field(..., min_length=2, max_length=100)
@@ -133,37 +154,61 @@ def health():
 @app.post("/auth/login")
 def login(req: LoginRequest, request: Request):
     client_ip = request.client.host if request.client else "unknown"
-    check_rate_limit(req.username, client_ip)
+    uname = req.username.strip()
+    check_rate_limit(uname, client_ip)
 
     with db_session() as conn:
         row = conn.execute(
-            "SELECT id, username, password_hash, role, full_name FROM users WHERE username = ?",
-            (req.username.strip(),),
+            "SELECT id, username, password_hash, role, full_name, status FROM users WHERE username = ?",
+            (uname,),
         ).fetchone()
 
         if not row or not verify_password(req.password, row["password_hash"]):
-            record_failed_login(req.username, client_ip)
+            locked = record_failed_login(uname, client_ip)
             log_audit(
                 conn,
                 "System",
                 "LOGIN_FAILED",
                 "auth",
-                req.username,
-                f"Failed login attempt for username '{req.username}' from {client_ip}.",
+                uname,
+                f"Failed login attempt for username '{uname}' from {client_ip}.",
                 "",
-                username=req.username,
+                username=uname,
             )
+            if locked:
+                log_audit(
+                    conn,
+                    "System",
+                    "LOGIN_LOCKOUT",
+                    "auth",
+                    uname,
+                    f"10-minute lockout triggered for username '{uname}' / IP {client_ip} after 5 failed attempts.",
+                    "",
+                    username=uname,
+                )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid username or password.",
             )
 
-        clear_failed_logins(req.username, client_ip)
+        if row["status"] == "pending":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your account is waiting for admin approval.",
+            )
+        if row["status"] != "active":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your account is not active. Please contact an administrator.",
+            )
+
+        clear_failed_logins(uname, client_ip)
         user = {
             "id": row["id"],
             "username": row["username"],
             "role": row["role"],
             "full_name": row["full_name"],
+            "status": row["status"],
         }
         token = create_access_token(user)
         log_audit(
@@ -178,6 +223,75 @@ def login(req: LoginRequest, request: Request):
         )
 
     return {"access_token": token, "token_type": "bearer", "user": user}
+
+
+@app.post("/auth/signup")
+def signup(req: SignupRequest, request: Request):
+    client_ip = request.client.host if request.client else "unknown"
+    check_signup_rate_limit(client_ip)
+    uname = req.username.strip()
+    validate_password_strength(req.password, uname)
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+    with db_session() as conn:
+        existing = conn.execute("SELECT id FROM users WHERE username = ?", (uname,)).fetchone()
+        if existing:
+            raise HTTPException(status_code=400, detail="Username is already taken.")
+
+        record_signup_attempt(client_ip)
+        cur = conn.execute(
+            """
+            INSERT INTO users (username, password_hash, role, full_name, status, approved_by, approved_at, created_at)
+            VALUES (?, ?, 'officer', ?, 'pending', '', '', ?)
+            """,
+            (uname, hash_password(req.password), req.full_name.strip(), now_str),
+        )
+        new_id = cur.lastrowid
+        log_audit(
+            conn,
+            "System",
+            "SIGNUP_SUBMITTED",
+            "user",
+            str(new_id),
+            f"New officer sign-up '{uname}' submitted (status: pending admin approval).",
+            "",
+            username=uname,
+        )
+    return {
+        "status": "pending",
+        "message": "Your account is waiting for admin approval.",
+    }
+
+
+@app.post("/auth/change-password")
+def change_password(
+    req: ChangePasswordRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    validate_password_strength(req.new_password, current_user["username"])
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT password_hash FROM users WHERE id = ?",
+            (current_user["id"],),
+        ).fetchone()
+        if not row or not verify_password(req.current_password, row["password_hash"]):
+            raise HTTPException(status_code=400, detail="Current password is incorrect.")
+
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (hash_password(req.new_password), current_user["id"]),
+        )
+        log_audit(
+            conn,
+            current_user["role"].capitalize(),
+            "PASSWORD_CHANGED",
+            "user",
+            str(current_user["id"]),
+            f"User '{current_user['username']}' changed their password.",
+            "",
+            username=current_user["username"],
+        )
+    return {"status": "ok", "message": "Password updated successfully."}
 
 
 @app.get("/auth/me")
@@ -206,13 +320,18 @@ def auth_logout(current_user: dict = Depends(get_current_user)):
 def list_users(admin_user: dict = Depends(require_admin)):
     with db_session() as conn:
         rows = conn.execute(
-            "SELECT id, username, role, full_name, created_at FROM users ORDER BY id ASC"
+            """
+            SELECT id, username, role, full_name, status, approved_by, approved_at, created_at
+            FROM users
+            ORDER BY CASE status WHEN 'pending' THEN 1 WHEN 'active' THEN 2 ELSE 3 END, id ASC
+            """
         ).fetchall()
     return {"users": [dict(r) for r in rows]}
 
 
 @app.post("/api/users")
 def create_user(req: UserCreateRequest, admin_user: dict = Depends(require_admin)):
+    validate_password_strength(req.password, req.username)
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     with db_session() as conn:
         existing = conn.execute(
@@ -222,10 +341,10 @@ def create_user(req: UserCreateRequest, admin_user: dict = Depends(require_admin
             raise HTTPException(status_code=400, detail="Username already exists.")
         cur = conn.execute(
             """
-            INSERT INTO users (username, password_hash, role, full_name, created_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO users (username, password_hash, role, full_name, status, approved_by, approved_at, created_at)
+            VALUES (?, ?, ?, ?, 'active', ?, ?, ?)
             """,
-            (req.username, hash_password(req.password), req.role, req.full_name, now_str),
+            (req.username, hash_password(req.password), req.role, req.full_name, admin_user["username"], now_str, now_str),
         )
         new_id = cur.lastrowid
         log_audit(
@@ -239,6 +358,104 @@ def create_user(req: UserCreateRequest, admin_user: dict = Depends(require_admin
             username=admin_user["username"],
         )
     return {"status": "ok", "id": new_id, "username": req.username, "role": req.role}
+
+
+@app.post("/api/users/{user_id}/approve")
+def approve_user(user_id: int, admin_user: dict = Depends(require_admin)):
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    with db_session() as conn:
+        row = conn.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="User not found.")
+        conn.execute(
+            "UPDATE users SET status = 'active', approved_by = ?, approved_at = ? WHERE id = ?",
+            (admin_user["username"], now_str, user_id),
+        )
+        log_audit(
+            conn,
+            "Admin",
+            "USER_APPROVED",
+            "user",
+            str(user_id),
+            f"Admin '{admin_user['username']}' approved user '{row['username']}'.",
+            "",
+            username=admin_user["username"],
+        )
+    return {"status": "ok"}
+
+
+@app.post("/api/users/{user_id}/reject")
+def reject_user(user_id: int, admin_user: dict = Depends(require_admin)):
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    with db_session() as conn:
+        row = conn.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="User not found.")
+        if row["username"] == admin_user["username"]:
+            raise HTTPException(status_code=400, detail="Cannot reject your own active admin account.")
+        conn.execute(
+            "UPDATE users SET status = 'rejected', approved_by = ?, approved_at = ? WHERE id = ?",
+            (admin_user["username"], now_str, user_id),
+        )
+        log_audit(
+            conn,
+            "Admin",
+            "USER_REJECTED",
+            "user",
+            str(user_id),
+            f"Admin '{admin_user['username']}' rejected/deactivated user '{row['username']}'.",
+            "",
+            username=admin_user["username"],
+        )
+    return {"status": "ok"}
+
+
+@app.post("/api/users/{user_id}/role")
+def update_user_role(
+    user_id: int,
+    req: RoleUpdateRequest,
+    admin_user: dict = Depends(require_admin),
+):
+    with db_session() as conn:
+        row = conn.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="User not found.")
+        conn.execute("UPDATE users SET role = ? WHERE id = ?", (req.role, user_id))
+        log_audit(
+            conn,
+            "Admin",
+            "USER_ROLE_CHANGED",
+            "user",
+            str(user_id),
+            f"Admin '{admin_user['username']}' set role of '{row['username']}' to '{req.role}'.",
+            "",
+            username=admin_user["username"],
+        )
+    return {"status": "ok"}
+
+
+@app.post("/api/users/{user_id}/reset-password")
+def admin_reset_password(user_id: int, admin_user: dict = Depends(require_admin)):
+    temp_pw = secrets.token_urlsafe(10)
+    with db_session() as conn:
+        row = conn.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="User not found.")
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (hash_password(temp_pw), user_id),
+        )
+        log_audit(
+            conn,
+            "Admin",
+            "ADMIN_PASSWORD_RESET",
+            "user",
+            str(user_id),
+            f"Admin '{admin_user['username']}' reset password for '{row['username']}' to a temporary password.",
+            "",
+            username=admin_user["username"],
+        )
+    return {"status": "ok", "username": row["username"], "temporary_password": temp_pw}
 
 
 # --- Protected Data Endpoints ---

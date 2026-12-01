@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Languages, AlertCircle, ShieldCheck } from 'lucide-react';
+import { Languages, AlertCircle, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { api, setAuthSession } from '../api';
 
 export default function LoginPage({ onLoginSuccess, sessionMessage }) {
   const { t, i18n } = useTranslation();
+  const [mode, setMode] = useState('login'); // 'login' | 'signup'
   const [username, setUsername] = useState('');
+  const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
   const [loading, setLoading] = useState(false);
 
   const toggleLanguage = () => {
@@ -17,13 +20,23 @@ export default function LoginPage({ onLoginSuccess, sessionMessage }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setInfo('');
     setLoading(true);
     try {
-      const res = await api.login(username.trim(), password);
-      setAuthSession(res.access_token, res.user);
-      onLoginSuccess(res.user);
+      if (mode === 'login') {
+        const res = await api.login(username.trim(), password);
+        setAuthSession(res.access_token, res.user);
+        onLoginSuccess(res.user);
+      } else {
+        const res = await api.signup(username.trim(), fullName.trim(), password);
+        setInfo(res.message || 'Your account is waiting for admin approval.');
+        setUsername('');
+        setFullName('');
+        setPassword('');
+        setMode('login');
+      }
     } catch (err) {
-      setError(err.message || 'Login failed');
+      setError(err.message || (mode === 'login' ? 'Login failed' : 'Sign up failed'));
     } finally {
       setLoading(false);
     }
@@ -43,7 +56,7 @@ export default function LoginPage({ onLoginSuccess, sessionMessage }) {
           </button>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-xl p-8 space-y-6">
+        <div className="bg-white rounded-2xl shadow-xl p-8 space-y-5">
           <div className="text-center space-y-1.5">
             <img
               src="/logos/rootfix-logo.svg"
@@ -52,13 +65,22 @@ export default function LoginPage({ onLoginSuccess, sessionMessage }) {
             />
             <h1 className="text-2xl font-extrabold text-slate-900">{t('appName')}</h1>
             <p className="text-xs font-medium text-teal-700">{t('tagline')}</p>
-            <p className="text-xs text-slate-500 pt-1">{t('loginSubtitle')}</p>
+            <p className="text-xs text-slate-500 pt-1">
+              {mode === 'login' ? t('loginSubtitle') : t('signupSubtitle')}
+            </p>
           </div>
 
           {sessionMessage && (
             <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
               <span>{sessionMessage}</span>
+            </div>
+          )}
+
+          {info && (
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span>{info}</span>
             </div>
           )}
 
@@ -78,12 +100,28 @@ export default function LoginPage({ onLoginSuccess, sessionMessage }) {
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="e.g. officer_demo or admin_demo"
+                placeholder={mode === 'login' ? 'e.g. officer_demo' : '3-30 chars (letters, digits, _)'}
                 className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 required
                 autoComplete="username"
               />
             </div>
+
+            {mode === 'signup' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {t('fullName')}
+                </label>
+                <input
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="e.g. Priya Sharma (Block Officer)"
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  required
+                />
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -93,9 +131,10 @@ export default function LoginPage({ onLoginSuccess, sessionMessage }) {
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                placeholder={mode === 'signup' ? 'Min 8 chars, not containing username' : ''}
                 className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 required
-                autoComplete="current-password"
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
               />
             </div>
 
@@ -104,14 +143,32 @@ export default function LoginPage({ onLoginSuccess, sessionMessage }) {
               disabled={loading}
               className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-60"
             >
-              {loading ? 'Signing in...' : t('signIn')}
+              {loading
+                ? 'Please wait...'
+                : mode === 'login'
+                ? t('signIn')
+                : t('signupTitle')}
             </button>
           </form>
+
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setInfo('');
+                setMode(mode === 'login' ? 'signup' : 'login');
+              }}
+              className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+            >
+              {mode === 'login' ? t('createAccount') : t('backToLogin')}
+            </button>
+          </div>
 
           <div className="pt-3 border-t border-slate-100 flex items-center gap-2 text-[11px] text-slate-500">
             <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>
-              Protected by Argon2 password hashing, 60-min JWT sessions, and login rate limiting. Synthetic Bhopal demo data only.
+              Protected by Argon2 hashing, 60-min JWT sessions, and 10-min lockout after 5 failed attempts. Synthetic Bhopal demo data only.
             </span>
           </div>
         </div>
